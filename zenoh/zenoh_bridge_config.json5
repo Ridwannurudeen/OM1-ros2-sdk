@@ -128,7 +128,11 @@
                       ".*/planner_server/transition_event",
                       ".*/smoother_server/transition_event",
                       ".*/velocity_smoother/transition_event",
-                      ".*/waypoint_follower/transition_event"
+                      ".*/waypoint_follower/transition_event",
+
+                      // Vision API Topics
+                      ".*/VisionApiTopicReq",
+                      ".*/VisionApiTopicResp"
                     ],
         subscribers: [
                       // Core robot state topics
@@ -229,7 +233,11 @@
 
                       // GPT and AI integration
                       ".*/gpt_cmd",
-                      ".*/gptflowfeedback"
+                      ".*/gptflowfeedback",
+
+                      // Vision API Topics
+                      ".*/VisionApiTopicReq",
+                      ".*/VisionApiTopicResp"
                      ],
         service_servers: [
           // API services
@@ -268,6 +276,7 @@
 
           // Booster RPC service
           ".*/booster_rpc_service",
+          ".*/booster_vision_service",
 
           // SLAM services
           ".*/uslam/client_command",
@@ -319,6 +328,7 @@
 
           // Booster RPC service
           ".*/booster_rpc_service",
+          ".*/booster_vision_service",
 
           // SLAM services
           ".*/uslam/client_command",
