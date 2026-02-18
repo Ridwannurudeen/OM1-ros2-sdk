@@ -7,3 +7,7 @@ _pycache/
 
 maps/
 locations/
+
+# Teleop test tools
+teleop-test/node_modules/
+teleop-test/.env

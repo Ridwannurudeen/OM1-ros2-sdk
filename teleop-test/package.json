@@ -1,0 +1,14 @@
+{
+  "name": "teleop-test",
+  "version": "1.0.0",
+  "description": "Test OpenMind teleops portal - camera streaming and movement control",
+  "type": "module",
+  "scripts": {
+    "stream": "node stream-video.mjs",
+    "control": "node movement-client.mjs",
+    "test": "node test-connection.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
