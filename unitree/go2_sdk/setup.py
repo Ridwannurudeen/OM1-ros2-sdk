@@ -11,7 +11,7 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/go2_sdk"]),
         ("share/" + package_name, ["package.xml"]),
-        ("share/" + package_name + "/launch", glob("launch/*")),
+        ("share/" + package_name + "/launch", glob("launch/*.py")),
         ("share/" + package_name + "/config", glob("config/*")),
         ("share/" + package_name + "/urdf", ["urdf/go2.urdf"]),
         ("share/" + package_name + "/dae", glob("dae/*")),

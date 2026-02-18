@@ -198,3 +198,23 @@ and you can verify the shared connection with:
 ```bash
 nmcli connection show ethernet-shared
 ```
+
+## Safer Real-Robot Teleop Profile (Recommended)
+
+For physical robot driving, use the updated base control launch with safety watchdog and conservative speed defaults.
+
+Run:
+ros2 launch go2_sdk base_control_launch.py
+
+Tune limits without changing code:
+ros2 launch go2_sdk base_control_launch.py   max_linear_velocity:=0.50   max_angular_velocity:=0.80   movement_timeout:=0.35   scale_linear:=0.30   scale_angular:=0.60
+
+Default Xbox mapping used by the updated launches:
+- RB (button 5): hold to enable movement
+- LB (button 4): turbo modifier
+- A (button 0): Recovery stand
+- B (button 1): Stand down
+- RB + Y (buttons 5 + 3): Classic walk mode
+- RB + X (buttons 5 + 2): Agile walk mode
+
+The cmd_vel_to_go2 bridge now includes an automatic STOP command if no cmd_vel is received before timeout.

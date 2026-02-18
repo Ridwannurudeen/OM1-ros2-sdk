@@ -8,16 +8,47 @@ from unitree_api.msg import Request, RequestHeader, RequestIdentity
 
 class CmdVelToSportNode(Node):
     """
-    A ROS2 node that converts cmd_vel (geometry_msgs/Twist) messages
-    to Unitree Go2 sport commands for robot movement control.
+    Convert cmd_vel messages into Unitree Go2 sport API movement commands.
+
+    Includes safety features for real-robot operation:
+    - configurable velocity clamping
+    - command deadband filtering
+    - watchdog timeout that sends STOPMOVE when commands stop
     """
+
+    SPORT_API_ID_MOVE = 1008
+    SPORT_API_ID_BALANCESTAND = 1002
+    SPORT_API_ID_STOPMOVE = 1003
 
     def __init__(self):
         super().__init__("cmd_vel_to_sport_node")
 
-        self.SPORT_API_ID_MOVE = 1008
-        self.SPORT_API_ID_BALANCESTAND = 1002
-        self.SPORT_API_ID_STOPMOVE = 1003
+        # Real-robot-safe defaults. These can be overridden from launch.
+        self.declare_parameter("max_linear_velocity", 0.6)
+        self.declare_parameter("max_lateral_velocity", 0.4)
+        self.declare_parameter("max_angular_velocity", 1.0)
+        self.declare_parameter("movement_timeout", 0.4)
+        self.declare_parameter("deadband_linear", 0.02)
+        self.declare_parameter("deadband_angular", 0.03)
+        self.declare_parameter("watchdog_hz", 20.0)
+        self.declare_parameter("send_balance_stand_on_startup", True)
+
+        self.max_linear_velocity = float(
+            self.get_parameter("max_linear_velocity").value
+        )
+        self.max_lateral_velocity = float(
+            self.get_parameter("max_lateral_velocity").value
+        )
+        self.max_angular_velocity = float(
+            self.get_parameter("max_angular_velocity").value
+        )
+        self.movement_timeout = float(self.get_parameter("movement_timeout").value)
+        self.deadband_linear = float(self.get_parameter("deadband_linear").value)
+        self.deadband_angular = float(self.get_parameter("deadband_angular").value)
+        self.watchdog_hz = float(self.get_parameter("watchdog_hz").value)
+        self.send_balance_stand_on_startup = bool(
+            self.get_parameter("send_balance_stand_on_startup").value
+        )
 
         self.cmd_vel_subscriber = self.create_subscription(
             Twist, "cmd_vel", self.cmd_vel_callback, 10
@@ -25,112 +56,118 @@ class CmdVelToSportNode(Node):
 
         self.sport_publisher = self.create_publisher(Request, "/api/sport/request", 10)
 
-        self.max_linear_velocity = 1.0  # m/s
-        self.max_angular_velocity = 1.0  # rad/s
-        self.movement_timeout = 1.0  # seconds
-
         self.last_cmd_time = self.get_clock().now()
+        self.motion_active = False
+
+        timer_period = 1.0 / max(self.watchdog_hz, 1.0)
+        self.watchdog_timer = self.create_timer(timer_period, self.watchdog_callback)
 
         self.get_logger().info("CmdVel to Sport Node initialized")
-        self.get_logger().info("Subscribing to: cmd_vel")
-        self.get_logger().info("Publishing to: /api/sport/request")
+        self.get_logger().info(
+            "Safety config: "
+            f"max_vx={self.max_linear_velocity:.2f}, "
+            f"max_vy={self.max_lateral_velocity:.2f}, "
+            f"max_wz={self.max_angular_velocity:.2f}, "
+            f"timeout={self.movement_timeout:.2f}s"
+        )
+
+    def _clamp(self, value: float, limit: float) -> float:
+        return max(-limit, min(limit, value))
+
+    def _apply_deadband(self, value: float, deadband: float) -> float:
+        if abs(value) < deadband:
+            return 0.0
+        return value
 
     def cmd_vel_callback(self, msg: Twist):
-        """
-        Callback function for cmd_vel messages.
-        Converts Twist message to Unitree sport move command.
-
-        Parameters
-        ----------
-        msg : geometry_msgs.msg.Twist
-            The incoming cmd_vel message containing linear and angular velocities.
-        """
+        """Convert Twist command into Unitree move request."""
         self.last_cmd_time = self.get_clock().now()
 
-        linear_x = msg.linear.x
-        linear_y = msg.linear.y
-        angular_z = msg.angular.z
+        linear_x = self._clamp(msg.linear.x, self.max_linear_velocity)
+        linear_y = self._clamp(msg.linear.y, self.max_lateral_velocity)
+        angular_z = self._clamp(msg.angular.z, self.max_angular_velocity)
 
-        linear_x = max(
-            -self.max_linear_velocity, min(self.max_linear_velocity, linear_x)
-        )
-        linear_y = max(
-            -self.max_linear_velocity, min(self.max_linear_velocity, linear_y)
-        )
-        angular_z = max(
-            -self.max_angular_velocity, min(self.max_angular_velocity, angular_z)
-        )
+        linear_x = self._apply_deadband(linear_x, self.deadband_linear)
+        linear_y = self._apply_deadband(linear_y, self.deadband_linear)
+        angular_z = self._apply_deadband(angular_z, self.deadband_angular)
+
+        if linear_x == 0.0 and linear_y == 0.0 and angular_z == 0.0:
+            if self.motion_active:
+                self.send_stop_command()
+                self.motion_active = False
+            return
 
         request_msg = Request()
-
         request_msg.header = RequestHeader()
         request_msg.header.identity = RequestIdentity()
         request_msg.header.identity.api_id = self.SPORT_API_ID_MOVE
-
-        move_params = {
-            "x": float(linear_x),
-            "y": float(linear_y),
-            "z": float(angular_z),
-        }
-        request_msg.parameter = json.dumps(move_params)
-
-        self.sport_publisher.publish(request_msg)
-        self.get_logger().debug(
-            f"Published move command: vx={linear_x:.3f}, vy={linear_y:.3f}, vyaw={angular_z:.3f}"
+        request_msg.parameter = json.dumps(
+            {
+                "x": float(linear_x),
+                "y": float(linear_y),
+                "z": float(angular_z),
+            }
         )
 
-    def send_stop_command(self):
-        """
-        Send a stop movement command to the robot.
-        """
-        request_msg = Request()
+        self.sport_publisher.publish(request_msg)
+        self.motion_active = True
 
+    def watchdog_callback(self):
+        """Stop robot if no recent velocity command has been received."""
+        if not self.motion_active:
+            return
+
+        elapsed = (self.get_clock().now() - self.last_cmd_time).nanoseconds / 1e9
+        if elapsed > self.movement_timeout:
+            self.send_stop_command()
+            self.motion_active = False
+            self.get_logger().warn(
+                f"No cmd_vel for {elapsed:.2f}s (> {self.movement_timeout:.2f}s). STOPMOVE sent."
+            )
+
+    def send_stop_command(self):
+        """Send a STOPMOVE command to the robot."""
+        request_msg = Request()
         request_msg.header = RequestHeader()
         request_msg.header.identity = RequestIdentity()
         request_msg.header.identity.api_id = self.SPORT_API_ID_STOPMOVE
-
         request_msg.parameter = ""
-
         self.sport_publisher.publish(request_msg)
-        self.get_logger().debug("Published stop command due to timeout")
 
     def send_balance_stand_command(self):
-        """
-        Send a balance stand command to prepare the robot for movement.
-        Call this before starting movement commands.
-        """
+        """Send a BALANCESTAND command before movement starts."""
         request_msg = Request()
-
         request_msg.header = RequestHeader()
         request_msg.header.identity = RequestIdentity()
         request_msg.header.identity.api_id = self.SPORT_API_ID_BALANCESTAND
-
         request_msg.parameter = ""
-
         self.sport_publisher.publish(request_msg)
-        self.get_logger().info("Published balance stand command")
+        self.get_logger().info("BALANCESTAND command sent")
+
+    def destroy_node(self):
+        # Ensure robot gets a stop on node shutdown.
+        try:
+            self.send_stop_command()
+        except Exception:
+            pass
+        return super().destroy_node()
 
 
 def main(args=None):
-    """
-    Main function to run the CmdVelToSportNode.
-
-    Parameters
-    ----------
-    args : list, optional
-        Command line arguments to pass to rclpy.init().
-    """
+    """Run CmdVelToSportNode."""
     rclpy.init(args=args)
 
+    node = None
     try:
         node = CmdVelToSportNode()
-
-        node.send_balance_stand_command()
+        if node.send_balance_stand_on_startup:
+            node.send_balance_stand_command()
         rclpy.spin(node)
-    except Exception as e:
-        print(f"CmdVelToSportNode encountered an error: {e}")
+    except Exception as exc:
+        print(f"CmdVelToSportNode encountered an error: {exc}")
     finally:
-        node.destroy_node()
+        if node is not None:
+            node.destroy_node()
         rclpy.shutdown()
 
 
